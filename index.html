@@ -735,6 +735,7 @@ body.stale > *:not(#ble_bar):not(#ble_hint):not(script):not(style){opacity:.4}
     <b style="font-size:11px;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:.5px">door</b>
     <span id="p_dstate" class="pill off">--</span>
     <span id="p_dlimit" class="pill off">limit</span>
+    <span id="p_dshut"  class="pill off" style="display:none">shut switch</span>
     <span id="p_dmove"  class="pill off">still</span>
   </div>
   <!-- v_vdoornote, not v_doornote: the summary card above already owns that
@@ -990,8 +991,13 @@ function render(s){
   var mm = a.slot_mm;
   var empty = a.empty_mm;
   var tofCls, tofTxt;
-  if (!a.tof_asked)      { tofCls = "off";  tofTxt = "ToF not tested"; }
+  /* bait_sensor (s-559): "ir" never reads the ToF, and "auto" on a board with
+     the beam falls back to it, so a silent ToF is only red when it decides. */
+  var sensor = a.bait_sensor || "tof", usedIr = (a.bait_used === "ir");
+  if (sensor === "ir")   { tofCls = "off";  tofTxt = "ToF not used"; }
+  else if (!a.tof_asked) { tofCls = "off";  tofTxt = "ToF not tested"; }
   else if (a.tof_ok)     { tofCls = "ok";   tofTxt = "ToF ok"; }
+  else if (usedIr)       { tofCls = "off";  tofTxt = "no ToF (IR used)"; }
   else                   { tofCls = "bad";  tofTxt = "ToF SILENT"; }
   if (a.tof_resets) tofTxt += " (" + a.tof_resets + "× reset)";
   pill($("p_tof"), tofCls, tofTxt);
@@ -1000,11 +1006,16 @@ function render(s){
   /* empty_dir 1 = a reading BELOW empty_mm is empty (sensor mounted the other
      way round); absent on older firmware = 0, the original rule. */
   var below = (a.empty_dir === 1);
-  if (a.tof_asked && a.tof_ok && mm >= 0) loaded = below ? (mm >= empty) : (mm <= empty);
-  $("v_slot").textContent = (mm >= 0) ? (mm + " mm") : "--";
-  $("v_slotnote").textContent = (loaded === null) ? ("empty " + (below ? "below " : "above ") + empty + " mm")
+  if (usedIr) loaded = (a.bait_state === "present") ? true : (a.bait_state === "empty" ? false : null);
+  else if (a.tof_asked && a.tof_ok && mm >= 0) loaded = below ? (mm >= empty) : (mm <= empty);
+  var beamTxt = (a.beam === "blocked") ? "IR beam blocked" : (a.beam === "clear") ? "IR beam clear" : "";
+  $("v_slot").textContent = usedIr ? (a.beam === "blocked" ? "IR: blocked" : "IR: clear")
+                                   : ((mm >= 0) ? (mm + " mm") : "--");
+  $("v_slotnote").textContent = usedIr ? (loaded ? "loaded (IR)" : "EMPTY (IR beam clear)")
+                                : (loaded === null) ? ("empty " + (below ? "below " : "above ") + empty + " mm")
                                 : (loaded ? "loaded" : "EMPTY (" + (below ? "< " : "> ") + empty + " mm)");
-  $("t_slot").textContent = (mm >= 0) ? (mm + " mm") : "no reading";
+  $("t_slot").textContent = ((mm >= 0) ? (mm + " mm") : (usedIr ? "IR" : "no reading"))
+                            + (beamTxt && !usedIr ? " · " + beamTxt : "");
   $("beam").setAttribute("stroke", loaded === false ? "#c0392b" : "#1d3a6b");
   $("slotbox").setAttribute("fill", loaded === true ? "#f0a34a" : "#ffffff");
   $("slotbox").setAttribute("opacity", loaded === true ? "0.9" : "0.55");
@@ -1755,6 +1766,12 @@ function renderVerticalDoor(a){
        a.limit_now ? "at the stop" : "not at the stop");
   pill($("p_dmove"), a.door_moving ? "hot" : "off",
        a.door_moving ? "MOVING" : "still");
+  /* The door-shut switch (Rev T, U16 P11).  null = this board has none.
+   * Report only: "not down" is shown, never raised as a fault. */
+  var shutSw = (a.door_shut_sw === true || a.door_shut_sw === false) ? a.door_shut_sw : null;
+  $("p_dshut").style.display = (shutSw === null) ? "none" : "";
+  if (shutSw !== null)
+    pill($("p_dshut"), shutSw ? "ok" : "off", shutSw ? "door down" : "door not down");
 
   var note;
   if (!known)                   note = "Nothing has commanded the door since boot.";
@@ -1766,6 +1783,12 @@ function renderVerticalDoor(a){
     note = "COMMANDED open, but the run ended without the limit switch closing. "
          + "Jammed, or nothing on J12. Raise door_open_max_ms only if the "
          + "travel is genuinely slower than it allows.";
+  else if (shutSw === true)
+    note = "Commanded shut, and the shut switch confirms the door is down. "
+         + "A close asked of it now is skipped.";
+  else if (shutSw === false)
+    note = "Commanded shut, but the shut switch is NOT made: the door may not "
+         + "be down, or the switch is unplugged. Shown only, not a fault.";
   else
     note = "Commanded shut. Nothing measures this end: the servo runs on PAST "
          + "the stop for door_close_run_ms and gravity drops the flap."
