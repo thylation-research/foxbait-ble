@@ -576,6 +576,24 @@ body.stale > *:not(#ble_bar):not(#ble_hint):not(script):not(style){opacity:.4}
             data-confirm="End the 45-minute lockout and let the schedule open the door?">End lockout</button>
   </div>
 
+  <!-- Sound (Pita 2026-12-18 「speaker 係FoxBait 嘅function, 唔洗開多張卡」): the
+       rabbit call, clip 1, the same one the camera plays over Link.  Shown only
+       when the board has a speaker (state "sound", Rev U).  Play / Stop are
+       operator actions like the door; the volume is cfg clip_vol, behind the PIN. -->
+  <div id="sound_grp" style="display:none">
+    <div class="grp">sound</div>
+    <div class="btns">
+      <button id="btn_clip_play" data-a="clip_play">Play rabbit call</button>
+      <button id="btn_clip_stop" data-a="clip_stop">Stop</button>
+    </div>
+    <div class="svc" style="display:none;margin-top:6px">
+      <label style="display:flex;align-items:center;gap:8px">volume
+        <input id="clip_vol" type="range" min="0" max="100" step="5" style="flex:1">
+        <b id="clip_vol_text">--</b></label>
+    </div>
+    <div class="foot" id="sound_note" style="text-align:left;padding:4px 0 0"></div>
+  </div>
+
   <!-- IR break-beam (Pita 2026-11-19 「可否寫落UI 比我自己試?」).  Rev T only:
        its pair sits on J4 24-28; a Rev S board reaches its pair through the A1
        socket, only with the DRV8825 carrier out, so the page does not offer it. -->
@@ -936,7 +954,9 @@ function render(s){
   /* ---- headline ---- */
   var st = (a.status || "?").toUpperCase();
   pill($("p_status"), st === "NORMAL" ? "ok" : (st === "EMPTY" ? "warn" : "bad"), st);
-  pill($("p_mode"), a.mode === "auto" ? "ok" : "warn", (a.mode || "?").toUpperCase());
+  /* DEPLOY (mode_src 4) runs as LINK, so a.mode says "link"; name it. */
+  pill($("p_mode"), a.mode === "auto" ? "ok" : "warn",
+       a.mode_src === 4 ? "DEPLOY" : (a.mode || "?").toUpperCase());
   renderMachine(a);
   /* The radio, and what it is being asked to do.  "up" and the heartbeat age
      are measured; there is no "connected" here because the firmware does not
@@ -1026,6 +1046,7 @@ function render(s){
   $("v_batt").textContent = (v === null) ? "--" : v.toFixed(2) + " V";
   var note = " ";
   $("beam_grp").style.display = (b.rev === "T") ? "" : "none";
+  renderSound(s.sound);
   if (b.rev === "T"){
     document.title = "FoxBait Rev T";
     /* Rev T is one cell or three D cells.  3.5 V is where servos stop with a
@@ -1326,6 +1347,29 @@ document.querySelectorAll("button[data-a]").forEach(function(btn){
     if (c) ask(c, function(){ runAction(btn); });
     else   runAction(btn);
   });
+});
+
+/* ---- sound: the rabbit call (Rev U) ----
+   The slider is redrawn from the board only while nobody is holding it, so a
+   status poll never yanks it back mid-drag; a release sends cfg_set clip_vol. */
+var clipVolHeld = false;
+function renderSound(snd){
+  $("sound_grp").style.display = snd ? "" : "none";
+  if (!snd) return;
+  if (!clipVolHeld){ $("clip_vol").value = snd.vol; $("clip_vol_text").textContent = snd.vol; }
+  $("sound_note").textContent = snd.playing ? "playing\u2026"
+    : (snd.vol === 0 ? "volume is 0: Play stays silent" : "");
+}
+$("clip_vol").addEventListener("input", function(){
+  clipVolHeld = true; $("clip_vol_text").textContent = this.value;
+});
+$("clip_vol").addEventListener("change", function(){
+  var v = this.value;
+  fetch("/api/do?a=cfg_set&n=clip_vol&v=" + encodeURIComponent(v), {cache:"no-store"})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ $("sound_note").textContent = j.ok ? ("volume " + v) : (j.msg || "refused"); })
+    .catch(function(){ $("sound_note").textContent = "no answer from the board"; })
+    .then(function(){ clipVolHeld = false; });
 });
 
 /* ---- IR beam: Read and Watch ----
